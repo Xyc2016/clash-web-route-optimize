@@ -8,3 +8,6 @@ __pycache__/
 *.yml
 *.plist
 .env*
+
+/clash-route
+/clash-web-route-optimize

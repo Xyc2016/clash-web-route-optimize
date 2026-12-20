@@ -1,58 +1,50 @@
-# Clash Web Route Optimize
+# Clash Route
 
-为 macOS 上的 Clash Verge Rev 按服务选择线路。每分钟检查当前线路，每 20 分钟根据近期表现重新选线。使用 Python 3.9+ 标准库、系统 curl 和 launchd。
+为 macOS 上的 Clash Verge Rev 自动选择线路。一个 Go 程序负责巡检、测速和故障切换。运行时不需要 Python、SQLite 或额外的配置文件。
 
-## 先试运行
+## 快速使用
 
-启动 Clash Verge Rev，确认已启用规则模式，且需要优化的域名确实经过对应的 Selector 分组。程序使用本机 Unix socket `/tmp/verge/verge-mihomo.sock` 和 HTTP 代理 `127.0.0.1:7897`。可用 `--socket`、`--proxy-url` 和 `--profile` 覆盖默认路径。
-
-```sh
-/usr/bin/python3 -m unittest discover -s tests
-./clash-web-route-optimize --service github --dry-run
-./clash-web-route-optimize --health --dry-run
-```
-
-测试使用模拟节点。试运行会发起网络请求，跳过切换和本地历史写入。去掉 `--dry-run` 后，程序可以切换分组并将验证通过的选择保存到当前订阅的 `profiles.yaml`。
-
-| 参数 | 对应分组 |
-| --- | --- |
-| `--service github` | GitHub |
-| `--service google` | GoogleSearch |
-| `--service google-all` | Google |
-| `--service x` | Twitter |
-| `--service cloudflare` | Cloudflare |
-| `--service final` | Final |
-
-可重复指定服务。默认检查全部六组。若本机分组名称不同，请先调整脚本中的 `SERVICES` 或在定时任务模板中限定服务范围。项目不包含订阅或分流规则。
-
-## 工作方式
-
-- 每分钟通过本地代理发起 HEAD 请求，Cloudflare 使用小型 GET。失败后等待 3 秒复核，确认异常才探测备选，优先尝试其他入口。切换后验证失败时尝试恢复原选择。
-- 常规优化按订阅、域名和节点统计最近 4 小时的延迟，权重半衰期为 1 小时，失败按 4000ms 计。按组内最差域名得分排序，逐个节点并发测试该组目标。全部目标不超过 350ms 即进入验证，验证失败再继续。
-- 切换后健康线路保留 30 分钟。默认提速门槛为 40ms。历史数据库和锁放在 `~/.local/state/clash-web-route-optimize/`。入口识别依赖 Verge 生成的 YAML 格式及本机 IPv4 解析，无法保证不同入口拥有独立上游。
-
-## 安装后台任务
-
-以下命令适用于首次安装。模板使用系统 Python，生成器遇到同名 plist 会停止，避免覆盖已有任务。加载后立即执行。
+安装 Go 1.23 或更新版本，启动 Clash Verge Rev，在项目目录执行：
 
 ```sh
-mkdir -p "$HOME/.local/bin"
-install -m 700 clash-web-route-optimize "$HOME/.local/bin/"
-/usr/bin/python3 render_agents.py
-for task in health optimize; do
-  launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/local.xyc.clash-web-route-$task.plist"
-done
-tail -f "$HOME/Library/Logs/clash-web-route-health.log"
+go build -o clash-route .
+./clash-route --health --dry-run
+./clash-route --service github --dry-run
 ```
 
-常规优化日志在 `~/Library/Logs/clash-web-route-optimize.log`。仅更新脚本时重新执行 install 即可，下一轮任务自动使用新版本。
+试运行会发起网络请求，跳过切换和本地历史写入。去掉 `--dry-run` 后，程序可修改分组并保存到当前订阅的 `profiles.yaml`。无参数运行一轮优化，`--health` 仅巡检和修复，`--daemon` 持续运行。可以重复传入 `--service`。
 
-如需停止并取消登录自启，卸载这两个任务并移走对应文件。
+| 服务 | 必须已有的 Selector |
+|---|---|
+| github | GitHub |
+| google | GoogleSearch |
+| google-all | Google |
+| cloudflare | Cloudflare |
+| final | Final |
+| x | Twitter |
+
+默认检查全部六组。请确认当前订阅的 selected 列表已有对应条目，且规则将探测域名分配到对应分组。默认控制套接字为 `/tmp/verge/verge-mihomo.sock`，代理为 `http://127.0.0.1:7897`。可通过 `--socket`、`--proxy-url`、`--profile` 指定其他路径或地址。
+
+## 登录自启
+
+先停用旧版定时任务，避免两个版本同时切线。首次安装和更新都执行：
 
 ```sh
-mkdir -p "$HOME/Library/LaunchAgents.disabled"
-for task in health optimize; do
-  file="$HOME/Library/LaunchAgents/local.xyc.clash-web-route-$task.plist"
-  launchctl bootout "gui/$(id -u)" "$file" && mv -n "$file" "$HOME/Library/LaunchAgents.disabled/"
-done
+./install.sh
+tail -f ~/Library/Logs/clash-route.log
 ```
+
+脚本编译到 `~/.local/bin/clash-route`，生成并加载一个 LaunchAgent。卸载自启时执行：
+
+```sh
+launchctl bootout "gui/$(id -u)/local.clash-route"
+rm ~/Library/LaunchAgents/local.clash-route.plist
+```
+
+## 选线规则
+
+- 每分钟轻量巡检，失败 3 秒后复核。优先尝试其他 IPv4 入口，最多探测 12 个备用节点。入口根据 Verge 生成配置和本地 DNS 推断。
+- 每 20 分钟按最近 4 小时的域名延迟排序，半衰期 1 小时，失败计 4000ms。每次只测一个节点的多个目标，全部不超过 350ms 即尝试验证。连续失败的优化每分钟重试一次，最多追加 3 次。
+- 健康线路切换后保护 30 分钟，通常要求提速超过 40ms。通过本地代理复核后保存选择，失败时检查当前选择并尝试回滚。历史和锁位于 `~/.local/state/clash-web-route-optimize/`，按服务使用独立 JSON 文件。
+
+开发检查使用 `go test -race ./...` 和 `go vet ./...`。测试使用模拟控制器和临时配置。
