@@ -11,10 +11,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -90,9 +90,11 @@ func (s service) measure(node string, h *history) int {
 			u, _ := url.Parse(t.url)
 			var r struct{ Delay int }
 			path := "/" + url.PathEscape(node) + "/delay?timeout=4000&url=" + url.QueryEscape(t.url)
-			if api(path, "", &r) != nil {
+			if err := api(path, "", &r); err != nil {
+				log.Printf("[%s] delay node=%q host=%s error=%v", s.group, node, u.Host, err)
 				r.Delay = 0
 			}
+			log.Printf("[%s] delay node=%q host=%s ms=%d", s.group, node, u.Host, r.Delay)
 			samples[i] = sample{time.Now().Unix(), node, u.Host, r.Delay}
 		}()
 	}
@@ -116,7 +118,7 @@ func (s service) run(name string, health bool) (err error) {
 			return e
 		}
 		defer lock.Close()
-		if e = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); e != nil {
+		if e = lockFile(lock, true); e != nil {
 			return e
 		}
 	}
@@ -149,6 +151,7 @@ func (s service) run(name string, health bool) (err error) {
 	}
 	now := time.Now().Unix()
 	if !health && !dry && now-h.Changed < 1800 && s.check(true) == nil {
+		log.Printf("[%s] keep=%q protection_remaining=%ds", name, old, 1800-now+h.Changed)
 		return nil
 	}
 	if !dry {
@@ -170,6 +173,13 @@ func (s service) run(name string, health bool) (err error) {
 		hosts = append(hosts, u.Host)
 	}
 	scores := h.scores(now, hosts, nodes)
+	// Only nested groups need an extra baseline. Never probe DIRECT or REJECT.
+	if !health && old != "DIRECT" && old != "REJECT" && list.Proxies[old].All != nil {
+		delay := s.measure(old, &h)
+		log.Printf("[%s] current %s %dms (0=failed)", name, old, delay)
+		// A failed group delay API does not imply that the live route is down.
+		scores[old] = float64(delay)
+	}
 	sort.SliceStable(nodes, func(i, j int) bool {
 		a, b := nodes[i], nodes[j]
 		if scores[a] == scores[b] {
@@ -213,8 +223,10 @@ func (s service) run(name string, health bool) (err error) {
 			return nil
 		}
 		if n.name != old && rejected == 0 && (health || scores[old] == 351 || float64(n.delay+40) >= scores[old]) && s.check(true) == nil {
+			log.Printf("[%s] keep=%q score=%.1f candidate=%q delay=%d threshold=40 health=%t", name, old, scores[old], n.name, n.delay, health)
 			return nil
 		}
+		log.Printf("[%s] validate old=%q score=%.1f candidate=%q delay=%d", name, old, scores[old], n.name, n.delay)
 		ok, e := s.choose(m.Current, old, n.name)
 		if e != nil {
 			return e
@@ -240,8 +252,9 @@ func main() {
 		log.Fatal(err)
 	}
 	stateDir = filepath.Join(home, ".local/state/clash-web-route-optimize")
-	flag.StringVar(&socket, "socket", "/tmp/verge/verge-mihomo.sock", "Mihomo socket")
-	flag.StringVar(&profile, "profile", filepath.Join(home, "Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/profiles.yaml"), "Verge profiles")
+	defaultSocket, defaultProfile := defaults(home)
+	flag.StringVar(&socket, "socket", defaultSocket, "Mihomo socket or pipe")
+	flag.StringVar(&profile, "profile", defaultProfile, "Verge profiles")
 	addr := flag.String("proxy-url", "http://127.0.0.1:7897", "local proxy")
 	health := flag.Bool("health", false, "check and repair only")
 	daemon := flag.Bool("daemon", false, "check every minute and optimize every 20 minutes")
@@ -272,6 +285,10 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	// launchd already captures stderr in ~/Library/Logs/clash-route.log.
+	if *daemon && !dry && runtime.GOOS == "windows" {
+		startLog(len(names))
+	}
 	done := make(chan error, len(names))
 	for name, s := range names {
 		go func() {
@@ -282,7 +299,14 @@ func main() {
 			for {
 				started := time.Now()
 				check := *health || started.Before(next)
+				mode := "optimize"
+				if check {
+					mode = "health"
+				}
 				err := s.run(name, check)
+				if *daemon && (runtime.GOOS == "windows" || !check || err != nil) {
+					log.Printf("[%s] mode=%s elapsed_ms=%d retry=%d success=%t", name, mode, time.Since(started).Milliseconds(), retries, err == nil)
+				}
 				if err != nil {
 					err = fmt.Errorf("[%s] %w", name, err)
 				}

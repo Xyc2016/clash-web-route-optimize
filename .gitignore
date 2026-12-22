@@ -11,3 +11,6 @@ __pycache__/
 
 /clash-route
 /clash-web-route-optimize
+
+/clash-route.exe
+/clash-route-daemon.exe

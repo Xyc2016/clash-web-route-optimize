@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,7 +15,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -27,7 +27,7 @@ type proxy struct {
 
 var controller = &http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{
 	DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		return dialController(ctx)
 	},
 }}
 var web *http.Client
@@ -60,7 +60,13 @@ func api(path, node string, result any) error {
 }
 
 // Each validation needs a new tunnel so it cannot reuse a previous selection.
-func (s service) check(full bool) error {
+func (s service) check(full bool) (failure error) {
+	var host string
+	defer func() {
+		if failure != nil {
+			log.Printf("[%s] check full=%t host=%s error=%v", s.group, full, host, failure)
+		}
+	}()
 	for _, t := range s.targets {
 		method, target, expected := "HEAD", t.url, 200
 		if strings.HasSuffix(target, "generate_204") {
@@ -79,6 +85,7 @@ func (s service) check(full bool) error {
 		if err != nil {
 			return err
 		}
+		host = req.Host
 		res, err := web.Do(req)
 		if err != nil {
 			return err
@@ -176,7 +183,7 @@ func saveSelection(id, group, node string) error {
 		return err
 	}
 	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err = lockFile(lock, false); err != nil {
 		return err
 	}
 	m, b, err := readProfile()
@@ -247,6 +254,6 @@ func (s service) choose(id, old, node string) (bool, error) {
 	if e := api(path, old, nil); e != nil || !matches(old) {
 		return false, fmt.Errorf("rollback to %s failed after %w", old, err)
 	}
-	fmt.Printf("[%s] rejected %s (%v), restored %s\n", s.group, node, err, old)
+	log.Printf("[%s] rejected %s (%v), restored %s", s.group, node, err, old)
 	return false, nil
 }

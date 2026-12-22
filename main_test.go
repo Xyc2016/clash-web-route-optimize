@@ -24,7 +24,7 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestRoute(t *testing.T) {
-	for _, tc := range []string{"success", "dry", "rollback", "save failure", "manual change", "hold", "no candidate", "partial", "captcha", "recovered"} {
+	for _, tc := range []string{"success", "dry", "rollback", "save failure", "manual change", "hold", "no candidate", "partial", "captcha", "recovered", "nested failed", "nested slow", "nested close"} {
 		t.Run(tc, func(t *testing.T) {
 			stateDir = t.TempDir()
 			profile = filepath.Join(stateDir, "profiles.yaml")
@@ -36,7 +36,12 @@ func TestRoute(t *testing.T) {
 				t.Fatal(err)
 			}
 			dry = tc == "dry"
+			nested := strings.HasPrefix(tc, "nested")
 			current := "A"
+			var a proxy
+			if nested {
+				a = proxy{Type: "URLTest", All: []string{"C"}, Now: "C"}
+			}
 			changes, probes := 0, 0
 			controller = &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
 				w := httptest.NewRecorder()
@@ -52,10 +57,21 @@ func TestRoute(t *testing.T) {
 					if strings.Contains(r.URL.Path, "/A/") || tc == "no candidate" || tc == "partial" && strings.Contains(r.URL.Path, "/B/") {
 						delay = 0
 					}
+					if strings.Contains(r.URL.Path, "/A/") {
+						switch tc {
+						case "nested slow":
+							delay = 300
+						case "nested close":
+							delay = 145
+						case "nested failed":
+							w.WriteHeader(504)
+							return w.Result(), nil
+						}
+					}
 					json.NewEncoder(w).Encode(map[string]int{"delay": delay})
 				case r.URL.Path == "/proxies":
 					json.NewEncoder(w).Encode(map[string]any{"proxies": map[string]proxy{
-						"Test": {Type: "Selector", Now: "A", All: []string{"A", "B", "C"}}, "A": {}, "B": {}, "C": {}}})
+						"Test": {Type: "Selector", Now: "A", All: []string{"A", "B", "C"}}, "A": a, "B": {}, "C": {}}})
 				default:
 					json.NewEncoder(w).Encode(proxy{Now: current})
 				}
@@ -63,7 +79,7 @@ func TestRoute(t *testing.T) {
 			})}
 			web = &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
 				w := httptest.NewRecorder()
-				if current == "A" && tc != "hold" && tc != "recovered" || tc == "rollback" {
+				if !nested && current == "A" && tc != "hold" && tc != "recovered" || tc == "rollback" {
 					w.WriteHeader(503)
 				}
 				if current != "A" && tc == "manual change" {
@@ -86,7 +102,11 @@ func TestRoute(t *testing.T) {
 			err := s.run("test", false)
 			b, _ := os.ReadFile(profile)
 			switch tc {
-			case "success", "partial":
+			case "nested failed", "nested close":
+				if err != nil || changes != 0 || probes != 2 || string(b) != original {
+					t.Fatal(err, changes, probes, string(b))
+				}
+			case "success", "partial", "nested slow":
 				want := "B"
 				if tc == "partial" {
 					want = "C"
@@ -131,6 +151,31 @@ func TestReplaceLongSelection(t *testing.T) {
 	}
 	m, _, err := readProfile()
 	if err != nil || m.Items[0].Selected[0].Now.Value != "JP" {
+		t.Fatal(err)
+	}
+}
+
+func TestExclusiveLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "group.lock")
+	open := func() *os.File {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		return f
+	}
+	first, second := open(), open()
+	if err := lockFile(first, false); err != nil {
+		t.Fatal(err)
+	}
+	if lockFile(second, true) == nil {
+		t.Fatal("duplicate lock succeeded")
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := lockFile(second, true); err != nil {
 		t.Fatal(err)
 	}
 }
