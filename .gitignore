@@ -14,3 +14,5 @@ __pycache__/
 
 /clash-route.exe
 /clash-route-daemon.exe
+
+!.github/workflows/*.yml
