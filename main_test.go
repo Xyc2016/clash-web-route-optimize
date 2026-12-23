@@ -24,11 +24,24 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestRoute(t *testing.T) {
-	for _, tc := range []string{"success", "dry", "rollback", "save failure", "manual change", "hold", "no candidate", "partial", "captcha", "recovered", "nested failed", "nested slow", "nested close"} {
+	for _, tc := range []string{"restricted", "success", "dry", "rollback", "save failure", "manual change", "hold", "no candidate", "partial", "captcha", "recovered", "nested failed", "nested slow", "nested close"} {
 		t.Run(tc, func(t *testing.T) {
 			stateDir = t.TempDir()
 			profile = filepath.Join(stateDir, "profiles.yaml")
 			original := "current: demo\nitems:\n- uid: demo\n  selected:\n  - name: Test\n    now: A\n  - name: Other\n    now: KEEP\n"
+			if tc == "restricted" {
+				restrictNodes = true
+				defer func() { restrictNodes = false }()
+				original = strings.Replace(original, "uid: demo", "uid: demo\n  file: demo.yaml", 1)
+				dir := filepath.Join(stateDir, "profiles")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				raw := "proxies: [{name: A}, {name: B}, {name: C}]\nproxy-groups: [{name: Source, proxies: [C]}]\nrules: ['MATCH,Source']"
+				if err := os.WriteFile(filepath.Join(dir, "demo.yaml"), []byte(raw), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc == "save failure" {
 				original = strings.Replace(original, "name: Test", "name: Missing", 1)
 			}
@@ -53,6 +66,9 @@ func TestRoute(t *testing.T) {
 					changes++
 				case strings.HasSuffix(r.URL.Path, "/delay"):
 					probes++
+					if tc == "restricted" && !strings.Contains(r.URL.Path, "/C/") {
+						t.Errorf("forbidden probe %s", r.URL.Path)
+					}
 					delay := 110
 					if strings.Contains(r.URL.Path, "/A/") || tc == "no candidate" || tc == "partial" && strings.Contains(r.URL.Path, "/B/") {
 						delay = 0
@@ -79,7 +95,7 @@ func TestRoute(t *testing.T) {
 			})}
 			web = &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
 				w := httptest.NewRecorder()
-				if !nested && current == "A" && tc != "hold" && tc != "recovered" || tc == "rollback" {
+				if !nested && current == "A" && tc != "hold" && tc != "recovered" && tc != "restricted" || tc == "rollback" {
 					w.WriteHeader(503)
 				}
 				if current != "A" && tc == "manual change" {
@@ -99,16 +115,16 @@ func TestRoute(t *testing.T) {
 				}
 			}
 			s := service{"Test", []target{{"https://example.org/", ""}}}
-			err := s.run("test", false)
+			err := s.run("test", tc == "restricted")
 			b, _ := os.ReadFile(profile)
 			switch tc {
 			case "nested failed", "nested close":
 				if err != nil || changes != 0 || probes != 2 || string(b) != original {
 					t.Fatal(err, changes, probes, string(b))
 				}
-			case "success", "partial", "nested slow":
+			case "success", "partial", "nested slow", "restricted":
 				want := "B"
-				if tc == "partial" {
+				if tc == "partial" || tc == "restricted" {
 					want = "C"
 				}
 				if err != nil || current != want || changes != 1 || !strings.Contains(string(b), "now: \""+want+"\"") || !strings.Contains(string(b), "now: KEEP") {

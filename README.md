@@ -26,6 +26,12 @@ go build -o clash-route .
 
 默认检查前六组（不含需显式传 `--service meta` 启用的 Meta 组，避免影响未配置该分组的环境）。请确认当前订阅的 selected 列表已有对应条目，且规则将探测域名分配到对应分组。默认控制套接字为 `/tmp/verge/verge-mihomo.sock`，代理为 `http://127.0.0.1:7897`。可通过 `--socket`、`--proxy-url`、`--profile` 指定其他路径或地址。
 
+## 订阅节点限制
+
+Windows 默认启用 `--subscription-nodes`，macOS 可显式启用。程序读取当前 Verge 原始订阅，按顺序匹配探测地址与同组增强规则中的域名，取各自策略组直接列出的节点交集，再与运行中选择器的实际节点取交集。不会展开嵌套组。切换前重新读取订阅。没有共同节点、命中直连或无法读取订阅时停止本轮切换并记录错误。
+
+支持 DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD 和 MATCH。按域名筛选时跳过 IP-CIDR、IP-CIDR6 和 GEOIP。可用 `clash-route.exe --allowed-host example.org --allowed-host api.example.org` 查询订阅交集，附加 `--allowed-group` 可计入该组的增强域名。交集只限制选点范围，涉及地区或账号权限的服务仍需单独验证。
+
 ## Windows 使用与登录自启
 
 在项目目录用 PowerShell 执行以下命令。先检查分组和订阅，再按需安装后台任务。

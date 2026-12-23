@@ -156,8 +156,9 @@ func atomicWrite(path string, data []byte, mode os.FileMode) error {
 type metadata struct {
 	Current string
 	Items   []struct {
-		UID      string
-		Selected []struct {
+		UID, File string
+		Option    struct{ Rules string }
+		Selected  []struct {
 			Name string
 			Now  yaml.Node
 		}
@@ -233,6 +234,19 @@ func (s service) choose(id, old, node string) (bool, error) {
 	}
 	if node == old {
 		return s.check(true) == nil, nil
+	}
+	if restrictNodes {
+		current, _, err := readProfile()
+		if err != nil || current.Current != id {
+			return false, errors.New("active profile changed")
+		}
+		allowed, err := s.policy(current)
+		if err != nil {
+			return false, err
+		}
+		if !allowed[node] {
+			return false, errors.New("candidate no longer permitted")
+		}
 	}
 	err := api(path, node, nil)
 	if err == nil {

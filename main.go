@@ -124,14 +124,15 @@ func (s service) run(name string, health bool) (err error) {
 			return e
 		}
 	}
-	if health {
+	healthy := func() bool {
 		if s.check(false) == nil {
-			return nil
+			return true
 		}
 		time.Sleep(3 * time.Second)
-		if s.check(true) == nil {
-			return nil
-		}
+		return s.check(true) == nil
+	}
+	if health && !restrictNodes && healthy() {
+		return nil
 	}
 	m, _, err := readProfile()
 	if err != nil {
@@ -146,13 +147,35 @@ func (s service) run(name string, health bool) (err error) {
 	if group.Type != "Selector" || old == "" {
 		return errors.New("selector unavailable")
 	}
+	allowed, err := s.policy(m)
+	if err != nil {
+		return err
+	}
+	var nodes, hosts []string
+	for _, n := range group.All {
+		p, ok := list.Proxies[n]
+		if allowed != nil && !allowed[n] || !ok || p.All != nil || n == "DIRECT" || n == "REJECT" {
+			continue
+		}
+		nodes = append(nodes, n)
+	}
+	eligible := allowed == nil || slices.Contains(nodes, old)
+	if health {
+		nodes = slices.DeleteFunc(nodes, func(n string) bool { return n == old })
+	}
+	if allowed != nil {
+		log.Printf("[%s] subscription_nodes=%d candidates=%d current_allowed=%t", name, len(allowed), len(nodes), eligible)
+	}
+	if health && eligible && restrictNodes && healthy() {
+		return nil
+	}
 	var h history
 	data, _ := os.ReadFile(file + ".json")
 	if json.Unmarshal(data, &h) != nil || h.Profile != m.Current {
 		h = history{Profile: m.Current}
 	}
 	now := time.Now().Unix()
-	if !health && !dry && now-h.Changed < 1800 && s.check(true) == nil {
+	if eligible && !health && !dry && now-h.Changed < 1800 && s.check(true) == nil {
 		log.Printf("[%s] keep=%q protection_remaining=%ds", name, old, 1800-now+h.Changed)
 		return nil
 	}
@@ -162,21 +185,13 @@ func (s service) run(name string, health bool) (err error) {
 			err = errors.Join(err, atomicWrite(file+".json", b, 0600))
 		}()
 	}
-	var nodes, hosts []string
-	for _, n := range group.All {
-		p, ok := list.Proxies[n]
-		if !ok || p.All != nil || n == "DIRECT" || n == "REJECT" || health && n == old {
-			continue
-		}
-		nodes = append(nodes, n)
-	}
 	for _, t := range s.targets {
 		u, _ := url.Parse(t.url)
 		hosts = append(hosts, u.Host)
 	}
 	scores := h.scores(now, hosts, nodes)
 	// Only nested groups need an extra baseline. Never probe DIRECT or REJECT.
-	if !health && old != "DIRECT" && old != "REJECT" && list.Proxies[old].All != nil {
+	if eligible && !health && old != "DIRECT" && old != "REJECT" && list.Proxies[old].All != nil {
 		delay := s.measure(old, &h)
 		log.Printf("[%s] current %s %dms (0=failed)", name, old, delay)
 		// A failed group delay API does not imply that the live route is down.
@@ -224,7 +239,7 @@ func (s service) run(name string, health bool) (err error) {
 		if dry {
 			return nil
 		}
-		if n.name != old && rejected == 0 && (health || scores[old] == 351 || float64(n.delay+40) >= scores[old]) && s.check(true) == nil {
+		if eligible && n.name != old && rejected == 0 && (health || scores[old] == 351 || float64(n.delay+40) >= scores[old]) && s.check(true) == nil {
 			log.Printf("[%s] keep=%q score=%.1f candidate=%q delay=%d threshold=40 health=%t", name, old, scores[old], n.name, n.delay, health)
 			return nil
 		}
@@ -270,7 +285,15 @@ func main() {
 		names[n] = s
 		return nil
 	})
+	flag.BoolVar(&restrictNodes, "subscription-nodes", runtime.GOOS == "windows", "restrict probes and switches to original subscription groups")
+	group := flag.String("allowed-group", "", "include Verge domain overrides for this group with --allowed-host")
+	var hosts []string
+	flag.Func("allowed-host", "print common subscription nodes for hostnames (repeatable)", func(h string) error { hosts = append(hosts, h); return nil })
 	flag.Parse()
+	if len(hosts) > 0 {
+		printAllowed(*group, hosts)
+		return
+	}
 	if flag.NArg() != 0 || *daemon && *health {
 		log.Fatal("invalid arguments")
 	}
