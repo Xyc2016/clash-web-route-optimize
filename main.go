@@ -31,8 +31,9 @@ var services = map[string]service{
 	"google-all": {"Google", []target{{"https://www.googleapis.com/generate_204", ""}, {"https://www.youtube.com/generate_204", ""}, {"https://dl.google.com/generate_204", ""}}},
 	"final":      {"Final", []target{{"https://pypi.org/robots.txt", "User-agent"}, {"https://huggingface.co/robots.txt", "User-agent"}}},
 	"cloudflare": {"Cloudflare", []target{{"https://www.cloudflare.com/cdn-cgi/trace", "fl="}, {"https://dash.cloudflare.com/cdn-cgi/trace", "fl="}}},
-	"x":          {"Twitter", []target{{"https://x.com/robots.txt", "User-agent"}, {"https://abs.twimg.com/favicons/twitter.3.ico", "\x00"}}},
+	"x":          {"Twitter", []target{{"https://x.com/robots.txt", "User-agent"}, {"https://abs.twimg.com/favicons/twitter.3.ico", "\x00"}, {"https://video.twimg.com/robots.txt", "User-agent"}}},
 	"meta":       {"Meta", []target{{"https://muse.ai/", ""}, {"https://www.meta.ai/robots.txt", "User-agent"}, {"https://www.meta.com/robots.txt", "User-agent"}, {"https://www.instagram.com/robots.txt", "User-agent"}}},
+	"dxstudio":   {"DXStudio", []target{{"https://dxstudio.dev/prompts/", ""}, {"https://dxstudio.dev/robots.txt", "User-agent"}}},
 }
 var defaultServices = []string{"github", "google", "google-all", "final", "cloudflare", "x"}
 var socket, profile, stateDir string
