@@ -34,6 +34,7 @@ var services = map[string]service{
 	"x":          {"Twitter", []target{{"https://x.com/robots.txt", "User-agent"}, {"https://abs.twimg.com/favicons/twitter.3.ico", "\x00"}, {"https://video.twimg.com/robots.txt", "User-agent"}}},
 	"meta":       {"Meta", []target{{"https://muse.ai/", ""}, {"https://www.meta.ai/robots.txt", "User-agent"}, {"https://www.meta.com/robots.txt", "User-agent"}, {"https://www.instagram.com/robots.txt", "User-agent"}}},
 	"dxstudio":   {"DXStudio", []target{{"https://dxstudio.dev/prompts/", ""}, {"https://dxstudio.dev/robots.txt", "User-agent"}}},
+	"fal":        {"Fal", []target{{"https://fal.ai/", ""}, {"https://fal.ai/robots.txt", "User-Agent"}}},
 }
 var defaultServices = []string{"github", "google", "google-all", "final", "cloudflare", "x"}
 var socket, profile, stateDir string
