@@ -32,7 +32,7 @@ var services = map[string]service{
 	"final":      {"Final", []target{{"https://pypi.org/robots.txt", "User-agent"}, {"https://huggingface.co/robots.txt", "User-agent"}}},
 	"cloudflare": {"Cloudflare", []target{{"https://www.cloudflare.com/cdn-cgi/trace", "fl="}, {"https://dash.cloudflare.com/cdn-cgi/trace", "fl="}}},
 	"x":          {"Twitter", []target{{"https://x.com/robots.txt", "User-agent"}, {"https://abs.twimg.com/favicons/twitter.3.ico", "\x00"}}},
-	"meta":       {"Meta", []target{{"https://www.meta.ai/robots.txt", "User-agent"}, {"https://www.meta.com/robots.txt", "User-agent"}}},
+	"meta":       {"Meta", []target{{"https://muse.ai/", ""}, {"https://www.meta.ai/robots.txt", "User-agent"}, {"https://www.meta.com/robots.txt", "User-agent"}, {"https://www.instagram.com/robots.txt", "User-agent"}}},
 }
 var defaultServices = []string{"github", "google", "google-all", "final", "cloudflare", "x"}
 var socket, profile, stateDir string
