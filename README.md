@@ -22,8 +22,9 @@ go build -o clash-route .
 | cloudflare | Cloudflare |
 | final | Final |
 | x | Twitter |
+| meta | Meta |
 
-默认检查全部六组。请确认当前订阅的 selected 列表已有对应条目，且规则将探测域名分配到对应分组。默认控制套接字为 `/tmp/verge/verge-mihomo.sock`，代理为 `http://127.0.0.1:7897`。可通过 `--socket`、`--proxy-url`、`--profile` 指定其他路径或地址。
+默认检查前六组（不含需显式传 `--service meta` 启用的 Meta 组，避免影响未配置该分组的环境）。请确认当前订阅的 selected 列表已有对应条目，且规则将探测域名分配到对应分组。默认控制套接字为 `/tmp/verge/verge-mihomo.sock`，代理为 `http://127.0.0.1:7897`。可通过 `--socket`、`--proxy-url`、`--profile` 指定其他路径或地址。
 
 ## Windows 使用与登录自启
 
@@ -36,7 +37,7 @@ go build -ldflags="-H=windowsgui" -o clash-route-daemon.exe .
 .\install-windows.ps1
 ```
 
-Windows 默认使用命名管道 `\\.\pipe\verge-mihomo` 和 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\profiles.yaml`。`optimize.cmd` 和计划任务都只检查 GitHub、GoogleSearch、Google、Cloudflare 和 Twitter，保留 Final 的原有策略。直接运行程序且不指定服务仍会检查全部六组。
+Windows 默认使用命名管道 `\\.\pipe\verge-mihomo` 和 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\profiles.yaml`。`optimize.cmd` 和计划任务都检查 GitHub、GoogleSearch、Google、Cloudflare、Twitter 和 Meta，保留 Final 的原有策略。直接运行程序且不指定服务仍会检查默认六组。
 
 安装脚本会立即启动任务，并在当前用户登录 30 秒后自动启动。后台日志写到 `%USERPROFILE%\.local\state\clash-web-route-optimize\daemon.log`，每 8 MiB 轮转，保留上一份。更新前先停用并删除旧任务，再重新编译和安装。以下命令也可用于卸载自启。
 
